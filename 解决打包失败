@@ -1,0 +1,65 @@
+终极解决方案：纯净环境 + 强制打包
+步骤 1：创建全新虚拟环境（避免环境污染）
+打开命令提示符，进入你的项目目录：
+cmd
+cd /d E:\py_workspace\netProxy\netProxy
+删除旧虚拟环境（若有）：
+cmd
+rmdir /s /q .venv
+新建并激活虚拟环境：
+cmd
+python -m venv .venv
+.venv\Scripts\activate.bat  # 激活后命令行前会显示(.venv)
+步骤 2：明确安装依赖（指定版本，确保兼容性）
+在激活的虚拟环境中执行：
+cmd
+pip install toml==0.10.2  # 固定版本，避免兼容性问题
+pip install psutil==5.9.5
+pip install pyinstaller==5.13.2  # 稳定版本的打包工具
+步骤 3：验证依赖是否真的安装
+执行以下命令，确认psutil在当前环境中存在：
+cmd
+pip list | findstr "psutil"
+若输出类似psutil 5.9.5，说明安装成功；若无输出，重新执行步骤 2。
+步骤 4：用绝对路径强制打包（最关键一步）
+直接在命令行中执行带绝对路径和强制依赖参数的打包命令：
+cmd
+.venv\Scripts\pyinstaller.exe -F -w ^
+  --hidden-import=psutil ^
+  --hidden-import=toml ^
+  --paths=".venv\Lib\site-packages" ^
+  bat_config_gui.py
+命令说明：
+.venv\Scripts\pyinstaller.exe：直接使用虚拟环境中的 PyInstaller，确保读取当前环境的依赖
+--paths：强制指定依赖安装目录（虚拟环境的 site-packages）
+--hidden-import：显式声明需要打包的库
+步骤 5：测试打包结果
+进入dist目录：
+cmd
+cd dist
+直接在命令行中运行 exe（方便查看报错）：
+cmd
+bat_config_gui.exe
+此时若仍提示缺少psutil，会显示具体原因（如路径错误）。
+若仍报错：手动复制依赖（最后一招）
+找到虚拟环境中psutil的安装目录：
+cmd
+dir .venv\Lib\site-packages\psutil  # 确认该文件夹存在
+打包后，将整个psutil文件夹复制到dist目录中（与 exe 同目录）：
+cmd
+xcopy /s /e .venv\Lib\site-packages\psutil dist\psutil\
+再次运行 exe，此时程序会从同目录读取psutil。
+核心原理
+报错的本质是 PyInstaller 未在打包时找到psutil的位置，通过 “全新环境 + 绝对路径 + 强制声明” 三管齐下，可确保依赖被正确识别。
+虚拟环境能隔离系统中其他 Python 环境的干扰，--paths参数直接告诉 PyInstaller “去哪里找依赖”，从根源解决问题。
+
+
+报错原因是打包过程中缺少 PIL 库（用于处理图标文件）。PyInstaller 在处理图标（--icon 参数）时需要依赖 PIL（Pillow 库），解决方法如下：
+解决方案：安装 Pillow 库
+确保已激活虚拟环境（命令行前显示 .venv）：
+cmd
+.venv\Scripts\activate.bat
+安装 Pillow 库（PIL 的兼容替代库）：
+cmd
+pip install pillow
+再次运行打包命令，确保 PIL 被正确识别：

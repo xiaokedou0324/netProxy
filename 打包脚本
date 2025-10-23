@@ -1,0 +1,6 @@
+#bat
+
+pyinstaller -F -w --icon=bat_config_gui.ico  --hidden-import=psutil --hidden-import=toml bat_config_gui.py
+
+
+.venv\Scripts\pyinstaller.exe -F -w --icon=bat_config_gui.ico --hidden-import=psutil --hidden-import=toml --paths=".venv\Lib\site-packages"  bat_config_gui.py
