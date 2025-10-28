@@ -1,3 +1,4 @@
+import io
 import tkinter as tk
 from tkinter import filedialog, messagebox, scrolledtext
 import os
@@ -8,6 +9,12 @@ import threading  # 新增：用于多线程处理
 import datetime  # 新增：用于日志日期戳
 import sys  # 新增：用于获取可执行文件路径
 from typing import Optional, Dict, Any
+# 需要添加的导入
+import pystray
+from PIL import Image, ImageDraw
+import tempfile
+import base64
+
 
 
 """
@@ -38,6 +45,10 @@ class FrpcController:
         self.root.geometry("800x600")
         self.root.resizable(True, True)
 
+        # 新增：系统托盘相关属性
+        self.tray_icon = None
+        self.is_minimized_to_tray = False
+
         # 状态变量初始化
         self.frpc_dir: str = ""  # frpc工程目录
         self.frpc_path: str = ""  # frpc.exe路径
@@ -50,6 +61,10 @@ class FrpcController:
 
         # 新增：自动加载默认frpc目录
         self._auto_load_default_dir()
+
+        # 修改窗口关闭行为
+        self.root.protocol("WM_DELETE_WINDOW", self.on_closing)
+
 
         # 新增：自动加载默认目录的方法
     def _auto_load_default_dir(self) -> None:
@@ -101,6 +116,15 @@ class FrpcController:
         )
         self.edit_checkbox.pack(side=tk.LEFT, padx=10)
 
+        # 新增：后台运行选项
+        self.background_run_var = tk.BooleanVar(value=False)
+        self.background_checkbox = tk.Checkbutton(
+            config_control_frame,
+            text="后台运行模式",
+            variable=self.background_run_var
+        )
+        self.background_checkbox.pack(side=tk.LEFT, padx=10)
+
         # 配置文本框（初始禁用编辑）
         self.config_text = scrolledtext.ScrolledText(config_frame, wrap=tk.WORD, font=("Consolas", 10), state=tk.DISABLED)
         self.config_text.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
@@ -125,6 +149,12 @@ class FrpcController:
 
         self.save_btn = tk.Button(btn_frame, text="保存配置", command=self.save_config, width=15, bg="#2196F3", fg="white", state=tk.DISABLED)
         self.save_btn.pack(side=tk.LEFT, padx=10)
+
+        # 新增：最小化到托盘按钮
+        self.minimize_btn = tk.Button(btn_frame, text="最小化到托盘", command=self.minimize_to_tray, width=15,
+                                      bg="#9C27B0", fg="white")
+        self.minimize_btn.pack(side=tk.LEFT, padx=10)
+
 
         # 4. 日志显示区域
         log_frame = tk.Frame(self.root)
@@ -243,6 +273,136 @@ class FrpcController:
         except Exception as e:
             messagebox.showerror("保存失败", f"配置格式错误：\n{str(e)}")
 
+    def minimize_to_tray(self):
+        """最小化窗口到系统托盘"""
+        if not self.tray_icon:
+            self.create_tray_icon()
+
+        # 隐藏主窗口
+        self.root.withdraw()
+        self.is_minimized_to_tray = True
+
+        # 显示托盘图标
+        self.tray_icon.run_detached()
+        self.log("程序已最小化到系统托盘")
+
+    def restore_from_tray(self, icon, item):
+        """从系统托盘恢复窗口"""
+        # 隐藏托盘图标
+        icon.stop()
+        self.tray_icon = None
+
+        # 显示主窗口
+        self.root.deiconify()
+        self.is_minimized_to_tray = False
+        self.log("程序从系统托盘恢复")
+
+    def exit_from_tray(self, icon, item):
+        """从系统托盘退出程序"""
+        icon.stop()
+        self.root.quit()
+
+    def create_tray_icon(self):
+        image = None
+        """创建系统托盘图标"""
+        # 尝试加载自定义图标文件
+        icon_path = None
+        if self.frpc_dir:
+            # 检查frpc目录下是否有图标文件
+            possible_icon_names = ["icon.png", "frpc.ico", "app_icon.png", "icon.ico"]
+            for icon_name in possible_icon_names:
+                possible_path = os.path.join(self.frpc_dir, icon_name)
+                if os.path.exists(possible_path):
+                    icon_path = possible_path
+                    break
+
+        # 如果找到了图标文件，加载它
+        if icon_path and os.path.exists(icon_path):
+            try:
+                image = Image.open(icon_path)
+            except Exception as e:
+                self.log(f"无法加载图标文件 {icon_path}: {str(e)}，尝试其他方式")
+        # 如果仍未加载成功，尝试从配置文件或base64加载
+        if image is None:
+            image = self.load_icon_from_base64()
+            # 如果仍然没有图标，使用默认图标
+        if image is None:
+            # 创建简单的图标
+            image = Image.new('RGB', (64, 64), color=(73, 109, 137))
+            d = ImageDraw.Draw(image)
+            d.rectangle([10, 10, 54, 54], fill=(255, 255, 255))
+            d.text((20, 20), "F", fill=(0, 0, 0))
+
+        # 创建菜单
+        menu = pystray.Menu(
+            pystray.MenuItem("恢复", self.restore_from_tray),
+            pystray.MenuItem("退出", self.exit_from_tray)
+        )
+
+        # 创建托盘图标
+        self.tray_icon = pystray.Icon("frpc_controller", image, "frpc控制器", menu)
+
+    def load_icon_from_base64(self):
+        """从base64字符串加载图标"""
+        try:
+            # 检查配置文件中是否有base64图标数据
+            if self.config_data and 'ui' in self.config_data:
+                ui_config = self.config_data['ui']
+                if 'icon_base64' in ui_config:
+                    base64_string = ui_config['icon_base64']
+                    # 解码base64字符串
+                    image_data = base64.b64decode(base64_string)
+                    # 创建图像
+                    image = Image.open(io.BytesIO(image_data))
+                    return image
+        except Exception as e:
+            self.log(f"从base64加载图标失败: {str(e)}")
+
+        return None
+
+    def create_default_icon(self):
+        """创建默认图标"""
+        image = Image.new('RGB', (64, 64), color=(73, 109, 137))
+        d = ImageDraw.Draw(image)
+        d.rectangle([10, 10, 54, 54], fill=(255, 255, 255))
+        d.text((20, 20), "F", fill=(0, 0, 0))
+        return image
+
+    def save_icon_to_base64(self, icon_path):
+        """将图标文件转换为base64并保存到配置（辅助方法）"""
+        try:
+            with open(icon_path, "rb") as image_file:
+                # 读取图片文件
+                image_data = image_file.read()
+                # 转换为base64
+                base64_string = base64.b64encode(image_data).decode('utf-8')
+
+                # 保存到配置数据
+                if 'ui' not in self.config_data:
+                    self.config_data['ui'] = {}
+                self.config_data['ui']['icon_base64'] = base64_string
+
+                # 保存配置文件
+                if self.config_path:
+                    with open(self.config_path, "w", encoding="utf-8") as f:
+                        toml.dump(self.config_data, f)
+
+                return base64_string
+        except Exception as e:
+            self.log(f"保存图标到base64失败: {str(e)}")
+            return None
+
+    def on_closing(self):
+        """处理窗口关闭事件"""
+        if self.background_run_var.get():
+            # 如果启用了后台运行，则最小化到托盘而不是退出
+            self.minimize_to_tray()
+        else:
+            # 正常退出
+            if self.tray_icon:
+                self.tray_icon.stop()
+            self.root.destroy()
+
     def start_frpc(self) -> None:
         """启动frpc服务
         构建启动命令并在子进程中执行，使用单独线程读取输出
@@ -296,6 +456,10 @@ class FrpcController:
             self.log_thread.start()  # 启动线程
             # 实时读取输出日志
             # self.root.after(100, self.read_frpc_output)
+
+            # 如果启用了后台运行且当前已最小化到托盘，则保持最小化状态
+            if self.background_run_var.get() and self.is_minimized_to_tray:
+                self.log("frpc在后台运行中...")
 
         except Exception as e:
             self.log(f"启动失败：{str(e)}")
